@@ -456,11 +456,26 @@ function contentBounds(canvas, threshold = 170) {
     }
   }
 
-  let minY = -1, maxY = -1;
-  for (let y = 0; y < height; y++) {
-    if (rows[y] >= 2) {
-      if (minY === -1) minY = y;
-      maxY = y;
+  // Ignore thin, sparse bands so a scan speck or faint trace cannot
+  // stretch the box to the bottom of the page.
+  let minY = -1, maxY = -1, runStart = -1, runMax = 0;
+  for (let y = 0; y <= height; y++) {
+    const count = y < height ? rows[y] : 0;
+
+    if (count >= 2) {
+      if (runStart === -1) {
+        runStart = y;
+        runMax = count;
+      } else {
+        runMax = Math.max(runMax, count);
+      }
+    } else if (runStart !== -1) {
+      if (y - runStart >= 4 && runMax >= 8) {
+        if (minY === -1) minY = runStart;
+        maxY = y - 1;
+      }
+      runStart = -1;
+      runMax = 0;
     }
   }
 
@@ -473,16 +488,252 @@ function contentBounds(canvas, threshold = 170) {
   };
 }
 
-// Whiten a thin band around the page so scanner/fold traces near the
-// edges are not mistaken for score content and do not appear in the output.
-function trimEdgeTraces(canvas) {
-  const band = Math.round(Math.min(canvas.width, canvas.height) * 0.025);
-  const ctx = canvas.getContext("2d");
+// Find long horizontal runs and group them into bands/systems. Used both to
+// locate the staves and to spot thin scanner traces that are not staves.
+function findHorizontalBands(canvas, threshold = 170) {
+  const ctx = canvas.getContext("2d", {
+    willReadFrequently: true
+  });
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+
+  const minRun = Math.max(24, Math.round(width * 0.08));
+  const rows = [];
+
+  for (let y = 0; y < height; y++) {
+    const offset = y * width * 4;
+    const runs = [];
+    let run = 0;
+    let start = 0;
+
+    for (let x = 0; x <= width; x++) {
+      let dark = false;
+
+      if (x < width) {
+        const i = offset + x * 4;
+        const luminance =
+          0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        dark = luminance < threshold;
+      }
+
+      if (dark) {
+        if (run === 0) start = x;
+        run++;
+      } else if (run > 0) {
+        if (run >= minRun) runs.push({ start, end: x - 1 });
+        run = 0;
+      }
+    }
+
+    if (runs.length) rows.push({ y, runs });
+  }
+
+  // Group adjacent rows: a slightly skewed staff line covers a few rows.
+  // A row can contain several runs (for example, two columns on one scan),
+  // so the band extent is the union of all of them.
+  const bands = [];
+  for (const row of rows) {
+    const last = bands[bands.length - 1];
+
+    if (last && row.y - last.endY <= 2) {
+      last.endY = row.y;
+      for (const run of row.runs) {
+        last.start = Math.min(last.start, run.start);
+        last.end = Math.max(last.end, run.end);
+      }
+    } else {
+      let start = width;
+      let end = -1;
+      for (const run of row.runs) {
+        start = Math.min(start, run.start);
+        end = Math.max(end, run.end);
+      }
+      bands.push({
+        startY: row.y,
+        endY: row.y,
+        start,
+        end
+      });
+    }
+  }
+
+  // Merge nearby bands into one system. A real staff is five lines, so it
+  // is tall enough to pass the filters below; a single scan line is not.
+  const maxGap = Math.max(8, Math.round(height * 0.02));
+  const systems = [];
+  for (const band of bands) {
+    const last = systems[systems.length - 1];
+    if (last && band.startY - last.endY <= maxGap) {
+      last.endY = band.endY;
+      last.start = Math.min(last.start, band.start);
+      last.end = Math.max(last.end, band.end);
+    } else {
+      systems.push({ ...band });
+    }
+  }
+
+  return { width, height, systems };
+}
+
+// Locate the five-line staves and return the horizontal extent of the
+// detected systems. Staff lines are long horizontal runs; scanner traces
+// near the page edges are either too short or too tall to qualify, so they
+// do not widen the box.
+function staffBounds(canvas, threshold = 170) {
+  const { width, height, systems } = findHorizontalBands(canvas, threshold);
+  const minHeight = Math.max(8, height * 0.012);
+  const minWidth = width * 0.25;
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+
+  for (const system of systems) {
+    if (system.endY - system.startY < minHeight) continue;
+    if (system.end - system.start < minWidth) continue;
+    minX = Math.min(minX, system.start);
+    maxX = Math.max(maxX, system.end);
+    minY = Math.min(minY, system.startY);
+    maxY = Math.max(maxY, system.endY);
+  }
+
+  if (maxX === -1) return null;
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1
+  };
+}
+
+// Bounding box used by "Fit to page width". The staff width is the
+// horizontal limit, so vertical scanner lines cannot make the score look
+// wider than it is. Vertical bounds still follow the ink inside that band,
+// which keeps titles, tempo marks and page numbers.
+function scoreBounds(canvas, threshold = 170) {
+  const staff = staffBounds(canvas, threshold);
+  if (!staff) return contentBounds(canvas, threshold);
+
+  const ctx = canvas.getContext("2d", {
+    willReadFrequently: true
+  });
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const rows = new Uint32Array(height);
+  const right = staff.x + staff.width;
+
+  // Only look for ink near the staves. This keeps distant page-edge
+  // traces out of the fitted area while still allowing titles, tempo
+  // marks and footers.
+  const pad = Math.round(height * 0.2);
+  const searchTop = Math.max(0, staff.y - pad);
+  const searchBottom = Math.min(height - 1, staff.y + staff.height - 1 + pad);
+
+  for (let y = searchTop; y <= searchBottom; y++) {
+    const offset = y * width * 4;
+    for (let x = staff.x; x < right; x++) {
+      const i = offset + x * 4;
+      const luminance =
+        0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      if (luminance < threshold) rows[y]++;
+    }
+  }
+
+  // Ignore thin, sparse bands: a real glyph covers several rows and has
+  // some substance, while a lone scan speck or a faint trace does not.
+  let minY = -1;
+  let maxY = -1;
+  let runStart = -1;
+  let runMax = 0;
+
+  for (let y = searchTop; y <= searchBottom + 1; y++) {
+    const count = y <= searchBottom ? rows[y] : 0;
+
+    if (count >= 2) {
+      if (runStart === -1) {
+        runStart = y;
+        runMax = count;
+      } else {
+        runMax = Math.max(runMax, count);
+      }
+    } else if (runStart !== -1) {
+      if (y - runStart >= 4 && runMax >= 8) {
+        if (minY === -1) minY = runStart;
+        maxY = y - 1;
+      }
+      runStart = -1;
+      runMax = 0;
+    }
+  }
+
+  if (minY === -1) return staff;
+  return {
+    x: staff.x,
+    y: minY,
+    width: staff.width,
+    height: maxY - minY + 1
+  };
+}
+
+// Whiten scanner/fold traces so they are not mistaken for score content
+// and do not appear in the output. Only two kinds of marks are removed:
+// thin horizontal lines that are too short to be a staff, and long vertical
+// lines that sit outside the width of the staves. Nothing inside the staff
+// width is touched, so notation (stems, barlines, brackets) is preserved.
+function trimEdgeTraces(canvas, threshold = 220) {
+  const { width, height, systems } = findHorizontalBands(canvas, threshold);
+  const ctx = canvas.getContext("2d", {
+    willReadFrequently: true
+  });
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, band);
-  ctx.fillRect(0, canvas.height - band, canvas.width, band);
-  ctx.fillRect(0, 0, band, canvas.height);
-  ctx.fillRect(canvas.width - band, 0, band, canvas.height);
+
+  // A real staff is tall; an isolated long horizontal run is a trace.
+  const minStaffHeight = Math.max(8, height * 0.012);
+  for (const system of systems) {
+    if (system.endY - system.startY < minStaffHeight) {
+      const top = Math.max(0, system.startY - 1);
+      const bottom = Math.min(height, system.endY + 2);
+      ctx.fillRect(0, top, width, bottom - top);
+    }
+  }
+
+  // Long vertical lines are fold/scan traces. A trace is a single
+  // continuous run; a column through tall title letters is not. Columns
+  // inside the staff width are never touched, and when no staff is found
+  // only the continuous-run test is used so a title page is left intact.
+  const staff = staffBounds(canvas, threshold);
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const maxRun = height * 0.08;
+  const maxCount = height * 0.12;
+
+  for (let x = 0; x < width; x++) {
+    if (staff && x >= staff.x && x < staff.x + staff.width) continue;
+
+    let count = 0;
+    let run = 0;
+    let best = 0;
+
+    for (let y = 0; y < height; y++) {
+      const i = (y * width + x) * 4;
+      const luminance =
+        0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+
+      if (luminance < threshold) {
+        count++;
+        run++;
+        if (run > best) best = run;
+      } else {
+        run = 0;
+      }
+    }
+
+    const longRun = best > maxRun;
+    const heavyColumn = staff && count > maxCount;
+
+    if (longRun || heavyColumn) {
+      ctx.fillRect(x, 0, 1, height);
+    }
+  }
 }
 
 // Enhance a page, optionally zooming the detected score to the page width.
@@ -503,7 +754,7 @@ function renderEnhanced(source, target, options) {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, target.width, target.height);
 
-  const bounds = options.fitWidth ? contentBounds(work) : null;
+  const bounds = options.fitWidth ? scoreBounds(work) : null;
   if (!bounds) {
     ctx.drawImage(work, 0, 0);
     return;
