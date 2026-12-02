@@ -678,8 +678,9 @@ function scoreBounds(canvas, threshold = 170) {
 // Whiten scanner/fold traces so they are not mistaken for score content
 // and do not appear in the output. Only two kinds of marks are removed:
 // thin horizontal lines that are too short to be a staff, and long vertical
-// lines that sit outside the width of the staves. Nothing inside the staff
-// width is touched, so notation (stems, barlines, brackets) is preserved.
+// lines (fold/scan traces). Inside the staff width only a very long
+// continuous line is removed, so notation (stems, barlines, brackets) is
+// preserved.
 function trimEdgeTraces(canvas, threshold = 220) {
   const { width, height, systems } = findHorizontalBands(canvas, threshold);
   const ctx = canvas.getContext("2d", {
@@ -697,18 +698,21 @@ function trimEdgeTraces(canvas, threshold = 220) {
     }
   }
 
-  // Long vertical lines are fold/scan traces. A trace is a single
-  // continuous run; a column through tall title letters is not. Columns
-  // inside the staff width are never touched, and when no staff is found
-  // only the continuous-run test is used so a title page is left intact.
+  // Long vertical lines are fold/scan traces. Fold lines are faint, so the
+  // vertical pass uses a higher threshold than the rest of the pipeline.
+  // Outside the staff width (the page margins, where no notation lives) a
+  // column only has to be somewhat dark to count as a trace. Inside the
+  // staff width only a very long continuous run is treated as a trace, so
+  // stems, barlines and brackets are preserved.
   const staff = staffBounds(canvas, threshold);
   const data = ctx.getImageData(0, 0, width, height).data;
-  const maxRun = height * 0.08;
-  const maxCount = height * 0.12;
+  const verticalThreshold = 240;
+  const marginCount = height * 0.06;
+  const innerRun = height * 0.15;
+  const marginRun = height * 0.1;
+  const columns = new Uint8Array(width);
 
   for (let x = 0; x < width; x++) {
-    if (staff && x >= staff.x && x < staff.x + staff.width) continue;
-
     let count = 0;
     let run = 0;
     let best = 0;
@@ -718,7 +722,7 @@ function trimEdgeTraces(canvas, threshold = 220) {
       const luminance =
         0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
 
-      if (luminance < threshold) {
+      if (luminance < verticalThreshold) {
         count++;
         run++;
         if (run > best) best = run;
@@ -727,11 +731,28 @@ function trimEdgeTraces(canvas, threshold = 220) {
       }
     }
 
-    const longRun = best > maxRun;
-    const heavyColumn = staff && count > maxCount;
+    // Without staves (cover/title pages) we cannot tell content from
+    // margin, so only a long continuous line counts as a trace. Tall title
+    // letters have short runs and are left alone.
+    let trace;
+    if (!staff) {
+      trace = best > marginRun;
+    } else if (x >= staff.x && x < staff.x + staff.width) {
+      trace = best > innerRun;
+    } else {
+      trace = count > marginCount || best > marginRun;
+    }
 
-    if (longRun || heavyColumn) {
-      ctx.fillRect(x, 0, 1, height);
+    if (trace) columns[x] = 1;
+  }
+
+  // Widen each trace by a couple of pixels so the faint fringe that borders
+  // a fold line is removed too.
+  for (let x = 0; x < width; x++) {
+    if (!columns[x]) continue;
+    for (let d = -2; d <= 2; d++) {
+      const xx = x + d;
+      if (xx >= 0 && xx < width) ctx.fillRect(xx, 0, 1, height);
     }
   }
 }
