@@ -140,3 +140,8 @@ is manual: serve the file, upload a PDF, and page through it.
 
 Both are loaded from cdnjs at runtime; keep their pinned versions in sync (the
 pdf.js main script and its worker must match).
+
+## License
+
+Released under the [MIT License](LICENSE). The third-party libraries above are
+loaded from cdnjs at runtime and remain under their own licenses.
