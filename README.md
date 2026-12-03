@@ -5,6 +5,8 @@ and exports a tidier PDF. Drop in a scanned PDF, tune the enhancement
 settings live, and download a cleaner, straightened, tightly-cropped copy of
 the same pages. **Your PDFs never leave the browser.**
 
+**Live demo:** <https://patrit.github.io/scalecleaner/>
+
 ![Score Cleaner screenshot](docs/screenshot.png)
 
 ## Why
@@ -34,8 +36,9 @@ anything.
 
 ## Quick start
 
-The app is a single `index.html` file with no build step. Serve it statically
-and open it in a browser:
+Use the hosted version at <https://patrit.github.io/scalecleaner/>, or run it
+locally. The app is a single `index.html` file with no build step — serve it
+statically and open it in a browser:
 
 ```bash
 python3 -m http.server 8000
