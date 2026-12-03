@@ -268,13 +268,13 @@ button.secondary {
       </label>
 
       <div class="control">
-        <label for="brightness">Brightness <output id="brightnessVal" for="brightness">0</output></label>
-        <input id="brightness" type="range" min="-60" max="60" value="0" aria-describedby="brightnessVal">
+        <label for="brightness">Brightness <output id="brightnessVal" for="brightness">-16</output></label>
+        <input id="brightness" type="range" min="-60" max="60" value="-16" aria-describedby="brightnessVal">
       </div>
 
       <div class="control">
-        <label for="contrast">Contrast <output id="contrastVal" for="contrast">25</output></label>
-        <input id="contrast" type="range" min="-50" max="100" value="25" aria-describedby="contrastVal">
+        <label for="contrast">Contrast <output id="contrastVal" for="contrast">11</output></label>
+        <input id="contrast" type="range" min="-50" max="100" value="11" aria-describedby="contrastVal">
       </div>
 
       <div class="control">
@@ -320,8 +320,8 @@ let zoom = 1;
 const deskewAngles = new Map();
 
 const defaults = {
-  brightness: 0,
-  contrast: 25,
+  brightness: -16,
+  contrast: 11,
   cleanup: 35,
   threshold: 100,
   grayscale: true,

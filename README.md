@@ -80,8 +80,8 @@ Start from the defaults, then adjust only if needed:
 | Fit to page width | on | Crops empty margins and scales the score up, centred. |
 | Remove edge traces | on | Removes thin edge/fold lines that are not part of the music. |
 | Deskew page | on | Detects and removes small page rotation (skipped when already straight). |
-| Brightness | 0 | Shifts overall lightness (−60…60). |
-| Contrast | 25 | Expands tonal range around mid-grey (−50…100). |
+| Brightness | −16 | Shifts overall lightness (−60…60). |
+| Contrast | 11 | Expands tonal range around mid-grey (−50…100). |
 | Background cleanup | 35 | Strength of the paper-whitening step (0…100). |
 | Black point | 100 | Darkens everything below this luminance toward black (0…220). |
 | Grayscale output | on | Converts to greyscale; off keeps the original colours. |
