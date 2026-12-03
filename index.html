@@ -251,6 +251,11 @@ button.secondary {
         Remove edge traces
       </label>
 
+      <label class="toggle">
+        <input id="deskew" type="checkbox" checked>
+        Deskew page
+      </label>
+
       <div class="control">
         <label>Brightness <output id="brightnessVal">0</output></label>
         <input id="brightness" type="range" min="-60" max="60" value="0">
@@ -301,6 +306,7 @@ let pdfDocument = null;
 let currentPage = 1;
 let rendering = false;
 let zoom = 1;
+const deskewAngles = new Map();
 
 const defaults = {
   brightness: 0,
@@ -310,7 +316,8 @@ const defaults = {
   grayscale: true,
   auto: true,
   fitWidth: false,
-  trimEdges: true
+  trimEdges: true,
+  deskew: true
 };
 
 function settings() {
@@ -322,7 +329,8 @@ function settings() {
     grayscale: $("grayscale").checked,
     auto: $("auto").checked,
     fitWidth: $("fitWidth").checked,
-    trimEdges: $("trimEdges").checked
+    trimEdges: $("trimEdges").checked,
+    deskew: $("deskew").checked
   };
 }
 
@@ -356,6 +364,7 @@ $("fileInput").addEventListener("change", async event => {
     }).promise;
 
     currentPage = 1;
+    deskewAngles.clear();
     $("export").disabled = false;
     $("pages").textContent = `${pdfDocument.numPages} pages loaded`;
     $("pageInfo").textContent = file.name;
@@ -481,10 +490,12 @@ function contentBounds(canvas, threshold = 170) {
     }
   }
 
-  // A real edge has several dark pixels; a lone speck does not.
+  // A real edge has a run of dark pixels; a lone speck or a faint trace
+  // does not, so ignore columns with too few dark pixels.
+  const minColumn = Math.max(4, Math.round(height * 0.006));
   let minX = -1, maxX = -1;
   for (let x = 0; x < width; x++) {
-    if (columns[x] >= 2) {
+    if (columns[x] >= minColumn) {
       if (minX === -1) minX = x;
       maxX = x;
     }
@@ -791,12 +802,121 @@ function trimEdgeTraces(canvas, threshold = 220) {
   }
 }
 
-// Enhance a page, optionally zooming the detected score to the page width.
-// A single scale factor is used for both axes so the aspect ratio never
-// changes, and the result is clamped to the page height when needed.
-function renderEnhanced(source, target, options) {
+// Estimate the page skew from the dark pixels. For a small rotation the
+// staff/text lines collapse onto a single row coordinate u = y - x*tan(a);
+// the angle whose projection histogram is most concentrated is the skew.
+// Runs on a downscaled copy, so it is fast and independent of settings.
+function estimateSkew(canvas) {
+  const scale = Math.min(1, 600 / canvas.width);
+  const w = Math.max(1, Math.round(canvas.width * scale));
+  const h = Math.max(1, Math.round(canvas.height * scale));
+
+  const small = document.createElement("canvas");
+  small.width = w;
+  small.height = h;
+  const sctx = small.getContext("2d", {
+    willReadFrequently: true
+  });
+  sctx.drawImage(canvas, 0, 0, w, h);
+  const data = sctx.getImageData(0, 0, w, h).data;
+
+  const xs = [];
+  const ys = [];
+  for (let y = 0; y < h; y++) {
+    const offset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const i = offset + x * 4;
+      const luminance =
+        0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      if (luminance < 160) {
+        xs.push(x);
+        ys.push(y);
+      }
+    }
+  }
+
+  if (xs.length < w) return 0;
+
+  const score = angle => {
+    const t = Math.tan(angle);
+    const margin = Math.ceil(w * Math.abs(t)) + 2;
+    const size = h + margin * 2;
+    const hist = new Int32Array(size);
+    for (let k = 0; k < xs.length; k++) {
+      const u = Math.round(ys[k] - xs[k] * t) + margin;
+      if (u >= 0 && u < size) hist[u]++;
+    }
+    let sum = 0;
+    for (let i = 0; i < size; i++) sum += hist[i] * hist[i];
+    return sum;
+  };
+
+  const maxAngle = 6 * Math.PI / 180;
+  const coarse = 0.25 * Math.PI / 180;
+  const fine = 0.05 * Math.PI / 180;
+
+  let best = 0;
+  let bestScore = -1;
+  for (let a = -maxAngle; a <= maxAngle + 1e-9; a += coarse) {
+    const s = score(a);
+    if (s > bestScore) {
+      bestScore = s;
+      best = a;
+    }
+  }
+  for (let a = best - coarse; a <= best + coarse + 1e-9; a += fine) {
+    const s = score(a);
+    if (s > bestScore) {
+      bestScore = s;
+      best = a;
+    }
+  }
+
+  // Below ~0.1 degrees a rotation only adds resampling blur.
+  return Math.abs(best) < 0.0015 ? 0 : best;
+}
+
+// Rotate a canvas by the given angle, expanding it to fit and filling the
+// new corners with white.
+function rotateCanvas(source, angle) {
+  const w = source.width;
+  const h = source.height;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const nw = Math.ceil(w * cos + h * sin);
+  const nh = Math.ceil(w * sin + h * cos);
+
+  const out = document.createElement("canvas");
+  out.width = nw;
+  out.height = nh;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, nw, nh);
+  ctx.translate(nw / 2, nh / 2);
+  ctx.rotate(angle);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, -w / 2, -h / 2);
+  return out;
+}
+
+// Enhance a page, optionally deskewing it and zooming the detected score to
+// the page width. A single scale factor is used for both axes so the aspect
+// ratio never changes, and the result is clamped to the page height.
+function renderEnhanced(source, target, options, pageNumber) {
+  let base = source;
+
+  if (options.deskew) {
+    let angle = deskewAngles.get(pageNumber);
+    if (angle === undefined) {
+      angle = estimateSkew(source);
+      if (pageNumber !== undefined) deskewAngles.set(pageNumber, angle);
+    }
+    if (angle) base = rotateCanvas(source, -angle);
+  }
+
   const work = document.createElement("canvas");
-  enhance(source, work, options);
+  enhance(base, work, options);
 
   if (options.trimEdges) {
     trimEdgeTraces(work);
@@ -855,7 +975,7 @@ async function renderCurrentPage() {
     $("originalEmpty").hidden = true;
 
     const enhanced = $("enhanced");
-    renderEnhanced(result.canvas, enhanced, settings());
+    renderEnhanced(result.canvas, enhanced, settings(), currentPage);
 
     enhanced.hidden = false;
     $("enhancedEmpty").hidden = true;
@@ -961,7 +1081,7 @@ applyZoom();
 
 // Live settings
 ["brightness", "contrast", "cleanup", "threshold",
- "grayscale", "auto", "fitWidth", "trimEdges"].forEach(id => {
+ "grayscale", "auto", "fitWidth", "trimEdges", "deskew"].forEach(id => {
   $(id).addEventListener("input", async () => {
     updateLabels();
     await renderCurrentPage();
@@ -971,7 +1091,7 @@ applyZoom();
 $("reset").onclick = async () => {
   Object.entries(defaults).forEach(([key, value]) => {
     if (key === "grayscale" || key === "auto" ||
-        key === "fitWidth" || key === "trimEdges") {
+        key === "fitWidth" || key === "trimEdges" || key === "deskew") {
       $(key).checked = value;
     } else {
       $(key).value = value;
@@ -1008,7 +1128,7 @@ $("export").onclick = async () => {
       const { canvas, page } = await renderOriginal(i, 2);
 
       const processed = document.createElement("canvas");
-      renderEnhanced(canvas, processed, opts);
+      renderEnhanced(canvas, processed, opts, i);
 
       const jpg = processed.toDataURL("image/jpeg", 0.96);
       const image = await output.embedJpg(jpg);
