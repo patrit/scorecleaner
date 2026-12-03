@@ -77,7 +77,7 @@ Start from the defaults, then adjust only if needed:
 | Control | Default | What it does |
 | --- | --- | --- |
 | Automatic paper cleanup | on | Whitens the paper background while keeping dark notation. |
-| Fit to page width | off | Crops empty margins and scales the score up, centred. |
+| Fit to page width | on | Crops empty margins and scales the score up, centred. |
 | Remove edge traces | on | Removes thin edge/fold lines that are not part of the music. |
 | Deskew page | on | Detects and removes small page rotation (skipped when already straight). |
 | Brightness | 0 | Shifts overall lightness (−60…60). |
