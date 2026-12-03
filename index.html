@@ -73,6 +73,8 @@ input[type=file] { display: none; }
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 15px;
 }
 .preview-grid {
@@ -92,6 +94,26 @@ input[type=file] { display: none; }
   color: var(--muted);
   margin-bottom: 8px;
 }
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.zoom input[type=range] { width: 110px; }
+.zoom output {
+  color: var(--accent);
+  min-width: 40px;
+  text-align: right;
+}
+.stage {
+  overflow: auto;
+  max-height: 72vh;
+  cursor: grab;
+  user-select: none;
+}
+.stage.dragging { cursor: grabbing; }
 canvas {
   display: block;
   width: 100%;
@@ -99,6 +121,7 @@ canvas {
   background: white;
   box-shadow: 0 2px 8px #0001;
 }
+.stage canvas { width: calc(100% * var(--zoom, 1)); }
 .empty {
   aspect-ratio: 0.72;
   display: grid;
@@ -175,19 +198,28 @@ button.secondary {
     <section class="preview-panel">
       <div class="preview-heading">
         <strong>Page preview</strong>
+        <div class="zoom">
+          <label for="zoom">Zoom</label>
+          <input id="zoom" type="range" min="100" max="400" step="25" value="100">
+          <output id="zoomVal">100%</output>
+        </div>
         <span id="pageInfo" class="status">No document loaded</span>
       </div>
 
       <div class="preview-grid">
         <div class="preview">
           <label>ORIGINAL</label>
-          <div class="empty" id="originalEmpty">Upload a PDF to begin</div>
-          <canvas id="original" hidden></canvas>
+          <div class="stage" id="originalStage">
+            <div class="empty" id="originalEmpty">Upload a PDF to begin</div>
+            <canvas id="original" hidden></canvas>
+          </div>
         </div>
         <div class="preview">
           <label>ENHANCED</label>
-          <div class="empty" id="enhancedEmpty">Preview will appear here</div>
-          <canvas id="enhanced" hidden></canvas>
+          <div class="stage" id="enhancedStage">
+            <div class="empty" id="enhancedEmpty">Preview will appear here</div>
+            <canvas id="enhanced" hidden></canvas>
+          </div>
         </div>
       </div>
 
@@ -268,6 +300,7 @@ const $ = id => document.getElementById(id);
 let pdfDocument = null;
 let currentPage = 1;
 let rendering = false;
+let zoom = 1;
 
 const defaults = {
   brightness: 0,
@@ -327,6 +360,7 @@ $("fileInput").addEventListener("change", async event => {
     $("pages").textContent = `${pdfDocument.numPages} pages loaded`;
     $("pageInfo").textContent = file.name;
 
+    resetScroll();
     await renderCurrentPage();
   } catch (error) {
     console.error(error);
@@ -845,6 +879,7 @@ async function renderCurrentPage() {
 $("prev").onclick = async () => {
   if (currentPage > 1) {
     currentPage--;
+    resetScroll();
     await renderCurrentPage();
   }
 };
@@ -852,9 +887,77 @@ $("prev").onclick = async () => {
 $("next").onclick = async () => {
   if (currentPage < pdfDocument.numPages) {
     currentPage++;
+    resetScroll();
     await renderCurrentPage();
   }
 };
+
+// Zoom and pan. The two previews share one zoom level and their scroll
+// positions stay in sync, so the same spot on the original and the
+// enhanced page can be compared while tuning the settings.
+const stages = ["originalStage", "enhancedStage"].map($);
+
+function applyZoom() {
+  document.documentElement.style.setProperty("--zoom", zoom);
+  $("zoomVal").textContent = Math.round(zoom * 100) + "%";
+}
+
+function resetScroll() {
+  stages.forEach(stage => {
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+  });
+}
+
+$("zoom").addEventListener("input", () => {
+  zoom = Number($("zoom").value) / 100;
+  applyZoom();
+});
+
+stages.forEach(stage => {
+  stage.addEventListener("scroll", () => {
+    for (const other of stages) {
+      if (other === stage) continue;
+      if (other.scrollLeft !== stage.scrollLeft) {
+        other.scrollLeft = stage.scrollLeft;
+      }
+      if (other.scrollTop !== stage.scrollTop) {
+        other.scrollTop = stage.scrollTop;
+      }
+    }
+  });
+
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+  let startLeft = 0;
+  let startTop = 0;
+
+  stage.addEventListener("pointerdown", event => {
+    dragging = true;
+    startX = event.clientX;
+    startY = event.clientY;
+    startLeft = stage.scrollLeft;
+    startTop = stage.scrollTop;
+    stage.classList.add("dragging");
+    stage.setPointerCapture(event.pointerId);
+  });
+
+  stage.addEventListener("pointermove", event => {
+    if (!dragging) return;
+    stage.scrollLeft = startLeft - (event.clientX - startX);
+    stage.scrollTop = startTop - (event.clientY - startY);
+  });
+
+  const stopDrag = () => {
+    dragging = false;
+    stage.classList.remove("dragging");
+  };
+  stage.addEventListener("pointerup", stopDrag);
+  stage.addEventListener("pointercancel", stopDrag);
+});
+
+applyZoom();
 
 // Live settings
 ["brightness", "contrast", "cleanup", "threshold",
@@ -874,6 +977,11 @@ $("reset").onclick = async () => {
       $(key).value = value;
     }
   });
+
+  zoom = 1;
+  $("zoom").value = 100;
+  applyZoom();
+  resetScroll();
 
   updateLabels();
   await renderCurrentPage();
