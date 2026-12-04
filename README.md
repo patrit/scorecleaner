@@ -27,8 +27,8 @@ anything.
 - **Deskew** — estimates and removes small page rotations automatically.
 - **Remove edge traces** — deletes thin scanner/fold lines that run along the
   page edges, without touching the music.
-- **Fit to page width** — crops the empty margins and scales the score up,
-  centred, using the detected staff lines as the width limit.
+- **Fit to page** — crops the empty margins and scales the score up, centred,
+  using the detected staff lines as the width limit.
 - **Zoom & pan** — magnify both previews together (100–400%) and drag to
   inspect fine detail while tuning.
 - **Export enhanced PDF** — re-renders every page at high resolution, keeping
@@ -68,7 +68,7 @@ Start from the defaults, then adjust only if needed:
 - Notes look washed out / too thin → raise **Contrast**, or lower **Black point**.
 - Page looks dirty around the edges → keep **Remove edge traces** on.
 - Scan is slightly tilted → keep **Deskew page** on.
-- Big empty margins → enable **Fit to page width**.
+- Big empty margins → enable **Fit to page**.
 
 **Reset settings** returns every control (and the zoom) to its default.
 
@@ -77,7 +77,7 @@ Start from the defaults, then adjust only if needed:
 | Control | Default | What it does |
 | --- | --- | --- |
 | Automatic paper cleanup | on | Whitens the paper background while keeping dark notation. |
-| Fit to page width | on | Crops empty margins and scales the score up, centred. |
+| Fit to page | on | Crops empty margins and scales the score up, centred. |
 | Remove edge traces | on | Removes thin edge/fold lines that are not part of the music. |
 | Deskew page | on | Detects and removes small page rotation (skipped when already straight). |
 | Brightness | −16 | Shifts overall lightness (−60…60). |
@@ -100,7 +100,7 @@ Everything is plain Canvas/JavaScript in `index.html`:
 3. **Remove edge traces** — long horizontal runs are grouped into bands; bands
    too short to be a five-line staff are whitened, and long vertical fold lines
    are removed (only outside the staff width, and never inside the notation).
-4. **Fit to page width** — the five staff lines are detected from long
+4. **Fit to page** — the five staff lines are detected from long
    horizontal runs and used as the horizontal limit, so a stray vertical line
    can't widen the crop. The ink bounding box sets the vertical extent, and a
    single scale factor keeps the aspect ratio, centred with a small margin.
@@ -119,9 +119,9 @@ file is uploaded to any server. The only network requests are for the pinned
 - Works best on **printed Western notation**. Handwritten scores and unusual
   notation may confuse the staff/ink detection.
 - If a score is printed extremely close to the page edge, edge-trace removal or
-  the fit crop can shave it — turn off **Remove edge traces** / **Fit to page
-  width** for those pages.
-- “Fit to page width” and “Remove edge traces” are most useful together.
+  the fit crop can shave it — turn off **Remove edge traces** / **Fit to page**
+  for those pages.
+- “Fit to page” and “Remove edge traces” are most useful together.
 - Deskew only corrects small rotations (up to ~6°); heavily skewed photos are
   out of scope.
 
